@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitops-app-deployment
+  labels:
+    app: gitops-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: gitops-app
+  template:
+    metadata:
+      labels:
+        app: gitops-app
+    spec:
+      containers:
+      - name: gitops-app
+        # Make sure to update this with your actual GitHub username!
+        image: ghcr.io/srikanthm7710-glitch/gitops-app:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 80
