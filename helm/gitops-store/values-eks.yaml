@@ -2,15 +2,13 @@
 # The two image tags are updated automatically by the CI pipeline in microservices-app-source.
 backend:
   image:
-    tag: "latest"
+    tag: "e641c25ce5ad25a383daf3069a2ff46ac18c60ab"
 frontend:
   image:
-    tag: "latest"
-
+    tag: "e641c25ce5ad25a383daf3069a2ff46ac18c60ab"
 # Passwords come from the SealedSecret in values-sealed.yaml, not from values.yaml.
 secrets:
   create: false
   existingSecret: store-secrets
-
 ingress:
   className: traefik
