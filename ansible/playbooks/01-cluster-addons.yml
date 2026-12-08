@@ -42,6 +42,11 @@
 
     # ---------------------------------------------------------- Traefik
     - name: Install Traefik (public entry point)
+      # Chart downloads from GitHub sometimes time out on this network: retry them.
+      register: helm_result
+      until: helm_result is succeeded
+      retries: 3
+      delay: 15
       kubernetes.core.helm:
         name: traefik
         chart_repo_url: "{{ addons.traefik.repo }}"
@@ -53,6 +58,11 @@
 
     # ---------------------------------------------------------- metrics-server
     - name: Install metrics-server (CPU/memory readings for autoscaling)
+      # Chart downloads from GitHub sometimes time out on this network: retry them.
+      register: helm_result
+      until: helm_result is succeeded
+      retries: 3
+      delay: 15
       kubernetes.core.helm:
         name: metrics-server
         chart_repo_url: "{{ addons.metrics_server.repo }}"
@@ -78,6 +88,11 @@
         state: present
 
     - name: Install the Sealed Secrets controller
+      # Chart downloads from GitHub sometimes time out on this network: retry them.
+      register: helm_result
+      until: helm_result is succeeded
+      retries: 3
+      delay: 15
       kubernetes.core.helm:
         name: sealed-secrets
         chart_repo_url: "{{ addons.sealed_secrets.repo }}"
@@ -129,6 +144,11 @@
       no_log: true
 
     - name: Install kube-prometheus-stack (Prometheus, Grafana, alerts)
+      # Chart downloads from GitHub sometimes time out on this network: retry them.
+      register: helm_result
+      until: helm_result is succeeded
+      retries: 3
+      delay: 15
       kubernetes.core.helm:
         name: monitoring
         chart_repo_url: "{{ addons.monitoring.repo }}"
@@ -140,6 +160,11 @@
 
     # ---------------------------------------------------------- Argo CD
     - name: Install Argo CD
+      # Chart downloads from GitHub sometimes time out on this network: retry them.
+      register: helm_result
+      until: helm_result is succeeded
+      retries: 3
+      delay: 15
       kubernetes.core.helm:
         name: argocd
         chart_repo_url: "{{ addons.argocd.repo }}"
