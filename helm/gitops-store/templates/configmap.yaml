@@ -1,0 +1,21 @@
+# Non-secret settings, given to the backend and frontend as environment variables.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "store.fullname" . }}-config
+  labels:
+    {{- include "store.labels" . | nindent 4 }}
+data:
+  # backend
+  REDIS_HOST: {{ include "store.fullname" . }}-redis
+  REDIS_PORT: "6379"
+  KAFKA_BROKERS: {{ include "store.kafkaBootstrap" . | quote }}
+  KAFKA_TOPIC: {{ .Values.config.kafkaTopic | quote }}
+  KAFKA_GROUP_ID: {{ .Values.config.kafkaGroupId | quote }}
+  KAFKA_TOPIC_PARTITIONS: {{ .Values.config.kafkaTopicPartitions | quote }}
+  KAFKA_REPLICATION_FACTOR: "1"
+  KAFKAJS_NO_PARTITIONER_WARNING: "1"
+  CACHE_TTL_SECONDS: {{ .Values.config.cacheTtlSeconds | quote }}
+  ORDER_PROCESSING_DELAY_MS: {{ .Values.config.orderProcessingDelayMs | quote }}
+  # frontend: where nginx forwards /api calls
+  BACKEND_URL: "http://{{ include "store.fullname" . }}-backend:{{ .Values.backend.port }}"

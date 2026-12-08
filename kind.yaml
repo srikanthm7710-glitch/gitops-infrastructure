@@ -1,0 +1,9 @@
+# Free local test cluster (runs inside Docker Desktop):
+#   kind create cluster --name store-test --config kind.yaml
+#   kind delete cluster --name store-test
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker

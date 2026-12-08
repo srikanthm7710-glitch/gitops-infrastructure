@@ -1,0 +1,18 @@
+GitOps Store is installed in namespace "{{ .Release.Namespace }}".
+
+Check the pods (MongoDB and Kafka take about a minute):
+  kubectl get pods -n {{ .Release.Namespace }}
+
+Find the public address (from ingress-nginx's load balancer):
+  kubectl get ingress -n {{ .Release.Namespace }}
+
+Autoscaling status:
+  kubectl get hpa -n {{ .Release.Namespace }}
+
+Namespace usage against the quota:
+  kubectl describe resourcequota -n {{ .Release.Namespace }}
+{{- if .Values.secrets.create }}
+
+WARNING: secrets.create is true, so the passwords come from values.yaml.
+Use Sealed Secrets (secrets.create=false, secrets.existingSecret=<name>) for the real setup.
+{{- end }}

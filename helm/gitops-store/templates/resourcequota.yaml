@@ -1,0 +1,29 @@
+{{- if .Values.resourceQuota.enabled }}
+# Upper limit on everything in this namespace together (CPU, memory, pods, disks).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ include "store.fullname" . }}-quota
+  labels:
+    {{- include "store.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- toYaml .Values.resourceQuota.hard | nindent 4 }}
+{{- end }}
+{{- if .Values.limitRange.enabled }}
+---
+# Default CPU/memory for any container that does not set its own (the quota requires every pod to have them).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: {{ include "store.fullname" . }}-limits
+  labels:
+    {{- include "store.labels" . | nindent 4 }}
+spec:
+  limits:
+    - type: Container
+      defaultRequest:
+        {{- toYaml .Values.limitRange.defaultRequest | nindent 8 }}
+      default:
+        {{- toYaml .Values.limitRange.default | nindent 8 }}
+{{- end }}

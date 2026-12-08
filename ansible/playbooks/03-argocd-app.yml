@@ -1,0 +1,51 @@
+# Registers the store app with Argo CD, then waits until it is synced and healthy.
+- name: Deploy the store through Argo CD
+  hosts: local
+  gather_facts: false
+  vars:
+    wait_minutes: 12
+  environment:
+    PATH: "{{ bin_dir }}:{{ lookup('env', 'PATH') }}"
+  module_defaults:
+    kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.k8s_info:
+      context: "{{ kube_context }}"
+  tasks:
+    - name: Create the Argo CD Application
+      kubernetes.core.k8s:
+        src: "{{ repo_root }}/argocd/store-app.yaml"
+        state: present
+
+    # Prints progress every 15s; stops early with a clear message if something fails.
+    - name: Wait for Argo CD to sync and the app to become healthy (up to {{ wait_minutes }} minutes)
+      kubernetes.core.k8s_info:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: gitops-store
+        namespace: argocd
+      register: app
+      until: >-
+        (app.resources[0].status.sync.status | default('') == 'Synced' and
+         app.resources[0].status.health.status | default('') == 'Healthy') or
+        app.resources[0].status.operationState.phase | default('') in ['Failed', 'Error']
+      retries: "{{ (wait_minutes * 4) | int }}"
+      delay: 15
+
+    - name: Result
+      vars:
+        st: "{{ app.resources[0].status }}"
+      ansible.builtin.debug:
+        msg:
+          - "Sync:   {{ st.sync.status | default('?') }} (Git revision {{ st.sync.revision | default('?') | truncate(10, True, '') }})"
+          - "Health: {{ st.health.status | default('?') }}"
+          - "Last operation: {{ st.operationState.phase | default('none') }} {{ st.operationState.message | default('') }}"
+
+    - name: Stop if the app did not become healthy
+      ansible.builtin.assert:
+        that:
+          - app.resources[0].status.health.status | default('') == 'Healthy'
+        fail_msg: >-
+          The app is not healthy yet. Check: kubectl --context {{ kube_context }} get pods -n {{ app_namespace }}
+          (a common cause on the first run is ImagePullBackOff: the CI pipeline has not pushed the images yet,
+          or the GitHub packages are still private).

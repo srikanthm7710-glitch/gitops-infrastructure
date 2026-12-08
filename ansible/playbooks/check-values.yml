@@ -1,0 +1,30 @@
+# Quick offline check: renders every add-on values template for both targets and asks Helm
+# to validate it against the chart's schema (helm template). Touches no cluster.
+#   ./run.sh check-values.yml
+- name: Validate add-on values against their charts
+  hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ bin_dir }}:{{ lookup('env', 'PATH') }}"
+  vars:
+    grafana_admin_password: check-only
+    checks:
+      - { name: traefik, addon: traefik, tpl: traefik-values.yaml.j2 }
+      - { name: monitoring, addon: monitoring, tpl: monitoring-values.yaml.j2 }
+      - { name: argocd, addon: argocd, tpl: argocd-values.yaml.j2 }
+  tasks:
+    - name: Render and validate
+      ansible.builtin.shell: |
+        set -e
+        f=$(mktemp)
+        cat > "$f" <<'VALUES'
+        {{ lookup('template', '../templates/' + item.0.tpl, template_vars={'target': item.1}) }}
+        VALUES
+        helm template {{ item.0.name }} {{ addons[item.0.addon].chart }} \
+          --repo {{ addons[item.0.addon].repo }} --version {{ addons[item.0.addon].version }} \
+          -n {{ addons[item.0.addon].namespace }} -f "$f" > /dev/null
+        rm -f "$f"
+      loop: "{{ checks | product(['eks', 'kind']) | list }}"
+      loop_control:
+        label: "{{ item.0.name }} / {{ item.1 }}"
+      changed_when: false

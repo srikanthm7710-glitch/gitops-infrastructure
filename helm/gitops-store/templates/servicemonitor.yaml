@@ -1,0 +1,33 @@
+{{- if and .Values.serviceMonitor.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+# Tells Prometheus which /metrics endpoints to collect, every 15s (for the Grafana dashboard).
+{{- $targets := list (dict "component" "backend" "port" "http" "path" "/metrics") }}
+{{- if .Values.exporters.enabled }}
+{{- if .Values.redis.enabled }}{{ $targets = append $targets (dict "component" "redis" "port" "metrics" "path" "/metrics") }}{{ end }}
+{{- if .Values.mongodb.enabled }}{{ $targets = append $targets (dict "component" "mongodb" "port" "metrics" "path" "/metrics") }}{{ end }}
+{{- if .Values.kafka.enabled }}{{ $targets = append $targets (dict "component" "kafka" "port" "metrics" "path" "/metrics") }}{{ end }}
+{{- end }}
+{{- range $t := $targets }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "store.fullname" $ }}-{{ $t.component }}
+  labels:
+    {{- include "store.labels" $ | nindent 4 }}
+    {{- with $.Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "store.selectorLabels" (dict "ctx" $ "component" $t.component) | nindent 6 }}
+  endpoints:
+    - port: {{ $t.port }}
+      path: {{ $t.path }}
+      interval: {{ $.Values.serviceMonitor.interval }}
+      relabelings:
+        # Adds a short "service" label (backend, redis, ...) used by the dashboard.
+        - targetLabel: service_name
+          replacement: {{ $t.component }}
+{{- end }}
+{{- end }}

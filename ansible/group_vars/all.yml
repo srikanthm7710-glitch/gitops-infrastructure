@@ -1,0 +1,58 @@
+# ---------------------------------------------------------------- where to install
+# eks  = the AWS cluster made by Terraform
+# kind = the local test cluster (kind create cluster --name store-test)
+target: eks
+
+cluster_name: gitops-cluster
+aws_region: us-east-1
+kube_context: "{{ 'gitops-cluster' if target == 'eks' else 'kind-store-test' }}"
+
+# The Git repo Argo CD watches.
+infra_repo_url: https://github.com/srikanthm7710-glitch/gitops-infrastructure.git
+infra_repo_branch: main
+
+# ---------------------------------------------------------------- local paths
+repo_root: "{{ playbook_dir | dirname | dirname }}"          # the gitops-infrastructure folder
+chart_dir: "{{ repo_root }}/helm/gitops-store"
+# Private files kept on this PC only (passwords, Sealed Secrets key backup). Never in Git.
+state_dir: "{{ lookup('env', 'HOME') }}/.gitops-store"
+bin_dir: "{{ lookup('env', 'HOME') }}/.local/bin"
+
+# ---------------------------------------------------------------- app namespace / names
+app_namespace: store
+app_release: store
+app_secret_name: store-secrets
+
+# ---------------------------------------------------------------- tool versions (installed by 00-tools.yml)
+tool_versions:
+  kubectl: v1.37.3
+  helm: v4.3.3
+  kubeseal: 0.41.2
+
+# ---------------------------------------------------------------- cluster add-on chart versions
+addons:
+  traefik:
+    repo: https://traefik.github.io/charts
+    chart: traefik
+    version: 43.1.0
+    namespace: traefik
+  metrics_server:
+    repo: https://kubernetes-sigs.github.io/metrics-server/
+    chart: metrics-server
+    version: 3.14.0
+    namespace: kube-system
+  sealed_secrets:
+    repo: https://bitnami.github.io/sealed-secrets
+    chart: sealed-secrets
+    version: 2.22.0
+    namespace: kube-system
+  monitoring:
+    repo: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    version: 94.5.0
+    namespace: monitoring
+  argocd:
+    repo: https://argoproj.github.io/argo-helm
+    chart: argo-cd
+    version: 10.20.6
+    namespace: argocd

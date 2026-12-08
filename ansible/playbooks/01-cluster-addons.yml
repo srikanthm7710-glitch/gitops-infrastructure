@@ -1,0 +1,191 @@
+# Connects kubectl to the cluster and installs the shared add-ons:
+# Traefik (public entry), metrics-server (autoscaling), Sealed Secrets (encrypted passwords),
+# kube-prometheus-stack (Prometheus + Grafana + alerts) and Argo CD (GitOps deploys).
+- name: Install cluster add-ons
+  hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ bin_dir }}:{{ lookup('env', 'PATH') }}"
+    K8S_AUTH_CONTEXT: "{{ kube_context }}"
+  module_defaults:
+    kubernetes.core.helm:
+      kube_context: "{{ kube_context }}"
+      wait: true
+      wait_timeout: 10m
+      atomic: false
+    kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.k8s_info:
+      context: "{{ kube_context }}"
+  tasks:
+    # ---------------------------------------------------------- connect
+    - name: Point kubectl at the EKS cluster
+      when: target == 'eks'
+      ansible.builtin.command: >-
+        aws eks update-kubeconfig --region {{ aws_region }} --name {{ cluster_name }} --alias {{ kube_context }}
+      changed_when: false
+
+    - name: Wait until every server (node) is Ready
+      kubernetes.core.k8s_info:
+        kind: Node
+      register: nodes
+      until: >-
+        nodes.resources | length > 0 and
+        (nodes.resources | map(attribute='status.conditions') | map('selectattr', 'type', 'equalto', 'Ready')
+         | map('first') | map(attribute='status') | unique | list) == ['True']
+      retries: 30
+      delay: 10
+
+    - name: Nodes
+      ansible.builtin.debug:
+        msg: "{{ nodes.resources | map(attribute='metadata.name') | list }}"
+
+    # ---------------------------------------------------------- Traefik
+    - name: Install Traefik (public entry point)
+      kubernetes.core.helm:
+        name: traefik
+        chart_repo_url: "{{ addons.traefik.repo }}"
+        chart_ref: "{{ addons.traefik.chart }}"
+        chart_version: "{{ addons.traefik.version }}"
+        release_namespace: "{{ addons.traefik.namespace }}"
+        create_namespace: true
+        values: "{{ lookup('template', '../templates/traefik-values.yaml.j2') | from_yaml }}"
+
+    # ---------------------------------------------------------- metrics-server
+    - name: Install metrics-server (CPU/memory readings for autoscaling)
+      kubernetes.core.helm:
+        name: metrics-server
+        chart_repo_url: "{{ addons.metrics_server.repo }}"
+        chart_ref: "{{ addons.metrics_server.chart }}"
+        chart_version: "{{ addons.metrics_server.version }}"
+        release_namespace: "{{ addons.metrics_server.namespace }}"
+        # kind's kubelets use self-signed certificates; EKS's do not need this.
+        values: "{{ {'args': ['--kubelet-insecure-tls']} if target == 'kind' else {} }}"
+
+    # ---------------------------------------------------------- Sealed Secrets
+    # The controller's private key decrypts the passwords stored in Git. Reusing the same
+    # key on every new cluster keeps the encrypted values in Git valid after a rebuild.
+    - name: Look for a saved Sealed Secrets key
+      ansible.builtin.stat:
+        path: "{{ state_dir }}/sealed-secrets-key.yaml"
+      register: saved_key
+
+    - name: Restore the saved Sealed Secrets key before installing the controller
+      when: saved_key.stat.exists
+      kubernetes.core.k8s:
+        src: "{{ state_dir }}/sealed-secrets-key.yaml"
+        namespace: kube-system
+        state: present
+
+    - name: Install the Sealed Secrets controller
+      kubernetes.core.helm:
+        name: sealed-secrets
+        chart_repo_url: "{{ addons.sealed_secrets.repo }}"
+        chart_ref: "{{ addons.sealed_secrets.chart }}"
+        chart_version: "{{ addons.sealed_secrets.version }}"
+        release_namespace: "{{ addons.sealed_secrets.namespace }}"
+        values:
+          fullnameOverride: sealed-secrets-controller
+
+    - name: Read the controller's key
+      when: not saved_key.stat.exists
+      kubernetes.core.k8s_info:
+        kind: Secret
+        namespace: kube-system
+        label_selectors: [sealedsecrets.bitnami.com/sealed-secrets-key]
+      register: key_secrets
+      until: key_secrets.resources | length > 0
+      retries: 12
+      delay: 5
+
+    # Keep only what is needed to re-create the key (no ids/timestamps from this cluster).
+    - name: Prepare the key for backup
+      when: not saved_key.stat.exists
+      ansible.builtin.set_fact:
+        key_backup: >-
+          {{ (key_backup | default([])) + [{
+               'apiVersion': 'v1', 'kind': 'Secret', 'type': item.type,
+               'metadata': {'name': item.metadata.name, 'namespace': 'kube-system',
+                            'labels': item.metadata.labels},
+               'data': item.data}] }}
+      loop: "{{ key_secrets.resources }}"
+      no_log: true
+
+    - name: Save the key on this PC (private file, never commit it)
+      when: not saved_key.stat.exists
+      ansible.builtin.copy:
+        dest: "{{ state_dir }}/sealed-secrets-key.yaml"
+        mode: "0600"
+        content: |
+          # Sealed Secrets private key backup. Anyone with this file can decrypt the
+          # passwords in Git. Keep it private; do not commit it.
+          {{ key_backup | map('to_nice_yaml', indent=2) | join('---\n') }}
+      no_log: true
+
+    # ---------------------------------------------------------- monitoring
+    - name: Create or reuse the Grafana admin password
+      ansible.builtin.set_fact:
+        grafana_admin_password: "{{ lookup('ansible.builtin.password', state_dir + '/grafana-admin-password chars=ascii_letters,digits length=20') }}"
+      no_log: true
+
+    - name: Install kube-prometheus-stack (Prometheus, Grafana, alerts)
+      kubernetes.core.helm:
+        name: monitoring
+        chart_repo_url: "{{ addons.monitoring.repo }}"
+        chart_ref: "{{ addons.monitoring.chart }}"
+        chart_version: "{{ addons.monitoring.version }}"
+        release_namespace: "{{ addons.monitoring.namespace }}"
+        create_namespace: true
+        values: "{{ lookup('template', '../templates/monitoring-values.yaml.j2') | from_yaml }}"
+
+    # ---------------------------------------------------------- Argo CD
+    - name: Install Argo CD
+      kubernetes.core.helm:
+        name: argocd
+        chart_repo_url: "{{ addons.argocd.repo }}"
+        chart_ref: "{{ addons.argocd.chart }}"
+        chart_version: "{{ addons.argocd.version }}"
+        release_namespace: "{{ addons.argocd.namespace }}"
+        create_namespace: true
+        values: "{{ lookup('template', '../templates/argocd-values.yaml.j2') | from_yaml }}"
+
+    # ---------------------------------------------------------- summary
+    - name: Get the public address
+      kubernetes.core.k8s_info:
+        kind: Service
+        name: traefik
+        namespace: "{{ addons.traefik.namespace }}"
+      register: traefik_svc
+      until: >-
+        target != 'eks' or
+        (traefik_svc.resources[0].status.loadBalancer.ingress | default([]) | length > 0)
+      retries: 30
+      delay: 10
+
+    - name: Get the Argo CD admin password
+      kubernetes.core.k8s_info:
+        kind: Secret
+        name: argocd-initial-admin-secret
+        namespace: "{{ addons.argocd.namespace }}"
+      register: argocd_secret
+      no_log: true
+
+    - name: Save the Argo CD admin password on this PC
+      ansible.builtin.copy:
+        dest: "{{ state_dir }}/argocd-admin-password"
+        content: "{{ argocd_secret.resources[0].data.password | b64decode }}"
+        mode: "0600"
+      when: argocd_secret.resources | length > 0
+      no_log: true
+
+    - name: Add-ons ready
+      vars:
+        lb: "{{ (traefik_svc.resources[0].status.loadBalancer.ingress | default([{}]))[0].hostname | default('') }}"
+        base: "{{ 'http://' + lb if lb else 'http://localhost:8080' }}"
+      ansible.builtin.debug:
+        msg:
+          - "{{ '' if lb else 'Local cluster: first run  kubectl --context ' + kube_context + ' -n traefik port-forward svc/traefik 8080:80' }}"
+          - "Store:    {{ base }}/"
+          - "Grafana:  {{ base }}/grafana   user admin, password in {{ state_dir }}/grafana-admin-password"
+          - "Argo CD:  {{ base }}/argocd    user admin, password in {{ state_dir }}/argocd-admin-password"
+          - "A new AWS load balancer can take 2-3 minutes before its address answers."

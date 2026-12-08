@@ -1,0 +1,130 @@
+# Installs kubectl, helm, kubeseal and the AWS CLI into ~/.local/bin. No sudo needed.
+- name: Install command-line tools
+  hosts: local
+  gather_facts: false
+  vars:
+    tmp: "{{ lookup('env', 'HOME') }}/.cache/gitops-store-tools"
+  tasks:
+    - name: Create folders
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: ["{{ bin_dir }}", "{{ tmp }}"]
+
+    - name: Create private state folder (passwords, key backups)
+      ansible.builtin.file:
+        path: "{{ state_dir }}"
+        state: directory
+        mode: "0700"
+
+    # ---------------------------------------------------------- kubectl
+    - name: Install kubectl {{ tool_versions.kubectl }}
+      ansible.builtin.get_url:
+        url: "https://dl.k8s.io/release/{{ tool_versions.kubectl }}/bin/linux/amd64/kubectl"
+        checksum: "sha256:https://dl.k8s.io/release/{{ tool_versions.kubectl }}/bin/linux/amd64/kubectl.sha256"
+        dest: "{{ bin_dir }}/kubectl"
+        mode: "0755"
+
+    # ---------------------------------------------------------- helm
+    - name: Download helm {{ tool_versions.helm }}
+      ansible.builtin.get_url:
+        url: "https://get.helm.sh/helm-{{ tool_versions.helm }}-linux-amd64.tar.gz"
+        checksum: "sha256:https://get.helm.sh/helm-{{ tool_versions.helm }}-linux-amd64.tar.gz.sha256sum"
+        dest: "{{ tmp }}/helm.tar.gz"
+        mode: "0644"
+
+    - name: Install helm
+      ansible.builtin.unarchive:
+        src: "{{ tmp }}/helm.tar.gz"
+        dest: "{{ bin_dir }}"
+        extra_opts: [--strip-components=1, linux-amd64/helm]
+        creates: "{{ bin_dir }}/helm"
+
+    # ---------------------------------------------------------- kubeseal
+    - name: Download kubeseal {{ tool_versions.kubeseal }}
+      ansible.builtin.get_url:
+        url: "https://github.com/bitnami-labs/sealed-secrets/releases/download/v{{ tool_versions.kubeseal }}/kubeseal-{{ tool_versions.kubeseal }}-linux-amd64.tar.gz"
+        checksum: "sha256:https://github.com/bitnami-labs/sealed-secrets/releases/download/v{{ tool_versions.kubeseal }}/sealed-secrets_{{ tool_versions.kubeseal }}_checksums.txt"
+        dest: "{{ tmp }}/kubeseal.tar.gz"
+        mode: "0644"
+
+    - name: Install kubeseal
+      ansible.builtin.unarchive:
+        src: "{{ tmp }}/kubeseal.tar.gz"
+        dest: "{{ bin_dir }}"
+        extra_opts: [kubeseal]
+        creates: "{{ bin_dir }}/kubeseal"
+
+    # ---------------------------------------------------------- AWS CLI v2
+    - name: Check for the AWS CLI
+      ansible.builtin.stat:
+        path: "{{ bin_dir }}/aws"
+      register: aws_bin
+
+    - name: Install the AWS CLI (user folder, no sudo)
+      when: not aws_bin.stat.exists
+      block:
+        - name: Download the AWS CLI
+          ansible.builtin.get_url:
+            url: https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+            dest: "{{ tmp }}/awscliv2.zip"
+            mode: "0644"
+
+        # Ubuntu here has no `unzip` (and installing it needs sudo), so Python extracts it.
+        - name: Extract the AWS CLI
+          ansible.builtin.command:
+            cmd: "{{ ansible_playbook_python }} -m zipfile -e {{ tmp }}/awscliv2.zip {{ tmp }}/awscli"
+            creates: "{{ tmp }}/awscli/aws/install"
+
+        - name: Make the installer files executable (Python's unzip drops permissions)
+          ansible.builtin.command:
+            cmd: find {{ tmp }}/awscli/aws -type f ( -name install -o -path '*/dist/*' ) -exec chmod u+x {} +
+          changed_when: false
+
+        - name: Run the AWS CLI installer
+          ansible.builtin.command:
+            cmd: >-
+              {{ tmp }}/awscli/aws/install
+              --install-dir {{ lookup('env', 'HOME') }}/.local/aws-cli
+              --bin-dir {{ bin_dir }} --update
+          changed_when: true
+
+    # ---------------------------------------------------------- shell setup
+    - name: Make the tools and the Windows AWS login available in every new WSL terminal
+      ansible.builtin.blockinfile:
+        path: "{{ lookup('env', 'HOME') }}/.bashrc"
+        marker: "# {mark} gitops-store tools (added by ansible/playbooks/00-tools.yml)"
+        block: |
+          export PATH="$HOME/.local/bin:$PATH"
+          export AWS_SHARED_CREDENTIALS_FILE="{{ lookup('env', 'AWS_SHARED_CREDENTIALS_FILE') }}"
+          export AWS_CONFIG_FILE="{{ lookup('env', 'AWS_CONFIG_FILE') }}"
+
+    # ---------------------------------------------------------- check
+    - name: Show versions
+      ansible.builtin.shell: |
+        set -e
+        kubectl version --client | head -1
+        helm version --short
+        kubeseal --version
+        aws --version
+        {{ ansible_playbook_python }} -c "import kubernetes; print('python kubernetes', kubernetes.__version__)"
+      environment:
+        PATH: "{{ bin_dir }}:{{ lookup('env', 'PATH') }}"
+      register: versions
+      changed_when: false
+
+    - name: Versions
+      ansible.builtin.debug:
+        msg: "{{ versions.stdout_lines }}"
+
+    - name: Check the AWS login works from WSL
+      when: target == 'eks'
+      ansible.builtin.command: "{{ bin_dir }}/aws sts get-caller-identity --query Arn --output text"
+      register: aws_who
+      changed_when: false
+
+    - name: AWS identity
+      when: target == 'eks'
+      ansible.builtin.debug:
+        msg: "Using AWS identity {{ aws_who.stdout }}"

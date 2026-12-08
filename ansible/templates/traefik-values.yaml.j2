@@ -1,0 +1,35 @@
+# Traefik: the single public entry point. Routes /, /api, /grafana and /argocd by Ingress rules.
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+providers:
+  kubernetesIngress:
+    enabled: true
+    publishedService:
+      # EKS: Ingress objects show the load balancer address. kind has none, so the
+      # Ingress would stay "Progressing" in Argo CD; report 127.0.0.1 there instead.
+      enabled: {{ 'true' if target == 'eks' else 'false' }}
+  kubernetesCRD:
+    enabled: true
+ports:
+  websecure:
+    expose:
+      default: false    # no HTTPS certificate in this demo; plain HTTP on port 80
+service:
+{% if target == 'eks' %}
+  spec:
+    type: LoadBalancer
+  annotations:
+    # One AWS Network Load Balancer, reachable from the internet.
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+{% else %}
+  spec:
+    type: NodePort      # kind has no cloud load balancer
+additionalArguments:
+  - --providers.kubernetesingress.ingressendpoint.ip=127.0.0.1
+{% endif %}
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { cpu: 300m, memory: 192Mi }

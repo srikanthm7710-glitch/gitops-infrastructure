@@ -1,0 +1,66 @@
+# Run BEFORE `terraform destroy`.
+# Kubernetes creates some AWS resources itself (the load balancer, the EBS disks for MongoDB
+# and Kafka). Terraform does not know about them, so if they are left behind they keep
+# costing money AND block Terraform from deleting the network. This removes them first.
+- name: Remove AWS resources created from inside Kubernetes
+  hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ bin_dir }}:{{ lookup('env', 'PATH') }}"
+  module_defaults:
+    kubernetes.core.helm:
+      kube_context: "{{ kube_context }}"
+    kubernetes.core.k8s:
+      context: "{{ kube_context }}"
+    kubernetes.core.k8s_info:
+      context: "{{ kube_context }}"
+  tasks:
+    - name: Delete the Argo CD app (also deletes everything it deployed)
+      kubernetes.core.k8s:
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        name: gitops-store
+        namespace: argocd
+        state: absent
+        wait: true
+        wait_timeout: 300
+      failed_when: false
+
+    - name: Delete the database disks (PersistentVolumeClaims) in the app namespace
+      ansible.builtin.command: >-
+        kubectl --context {{ kube_context }} delete pvc --all -n {{ app_namespace }} --wait=true --timeout=5m
+      register: pvc_delete
+      changed_when: "'deleted' in pvc_delete.stdout"
+      failed_when: false
+
+    - name: Wait until the underlying EBS volumes are gone
+      kubernetes.core.k8s_info:
+        kind: PersistentVolume
+      register: pvs
+      until: >-
+        pvs.resources | selectattr('spec.claimRef.namespace', 'defined')
+        | selectattr('spec.claimRef.namespace', 'equalto', app_namespace) | list | length == 0
+      retries: 30
+      delay: 10
+
+    - name: Uninstall Traefik (deletes the AWS load balancer)
+      kubernetes.core.helm:
+        name: traefik
+        release_namespace: "{{ addons.traefik.namespace }}"
+        state: absent
+        wait: true
+
+    - name: Wait until no LoadBalancer services are left
+      kubernetes.core.k8s_info:
+        kind: Service
+      register: svcs
+      until: svcs.resources | selectattr('spec.type', 'equalto', 'LoadBalancer') | list | length == 0
+      retries: 30
+      delay: 10
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "Load balancer and disks are gone."
+          - "Now run in PowerShell:  cd gitops-infrastructure; terraform destroy"
+          - "Your passwords and the Sealed Secrets key stay in ~/.gitops-store for the next session."

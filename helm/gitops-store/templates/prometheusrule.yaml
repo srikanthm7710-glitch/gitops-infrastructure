@@ -1,0 +1,74 @@
+{{- if and .Values.prometheusRules.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+# Alert rules. They show in Grafana (Alerting) and Prometheus (Alerts) when they fire.
+{{- $ns := .Release.Namespace }}
+{{- $name := include "store.fullname" . }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}-alerts
+  labels:
+    {{- include "store.labels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: gitops-store
+      rules:
+        - alert: StoreBackendDown
+          expr: kube_deployment_status_replicas_available{namespace="{{ $ns }}", deployment="{{ $name }}-backend"} < 1
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: No backend pods are available
+            description: The store API has had 0 ready pods for 2 minutes.
+
+        - alert: StoreHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{namespace="{{ $ns }}", route!~"/api/health.*|/metrics", status=~"5.."}[5m]))
+              / clamp_min(sum(rate(http_requests_total{namespace="{{ $ns }}", route!~"/api/health.*|/metrics"}[5m])), 0.001) > 0.05
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: More than 5% of API requests are failing
+            description: '{{"{{"}} $value | humanizePercentage {{"}}"}} of requests returned a 5xx error over 5 minutes.'
+
+        - alert: StoreSlowResponses
+          expr: |
+            histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{namespace="{{ $ns }}", route!~"/api/health.*|/metrics"}[5m]))) > 1
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: API is slow (95th percentile over 1 second)
+
+        - alert: StoreRedisDown
+          expr: redis_up{namespace="{{ $ns }}"} == 0
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: Redis is unreachable; product lists fall back to MongoDB
+
+        - alert: StoreMongoDown
+          expr: mongodb_up{namespace="{{ $ns }}"} == 0
+          for: 2m
+          labels: { severity: critical }
+          annotations:
+            summary: MongoDB is unreachable
+
+        - alert: StoreOrdersPilingUp
+          expr: sum(clamp_min(kafka_consumergroup_lag{namespace="{{ $ns }}", consumergroup="{{ .Values.config.kafkaGroupId }}"}, 0)) > 20
+          for: 5m
+          labels: { severity: warning }
+          annotations:
+            summary: Orders are waiting in Kafka
+            description: '{{"{{"}} $value {{"}}"}} order events have not been processed for 5 minutes.'
+
+        - alert: StoreAtMaxReplicas
+          expr: |
+            kube_horizontalpodautoscaler_status_current_replicas{namespace="{{ $ns }}"}
+              >= kube_horizontalpodautoscaler_spec_max_replicas{namespace="{{ $ns }}"}
+          for: 10m
+          labels: { severity: warning }
+          annotations:
+            summary: '{{"{{"}} $labels.horizontalpodautoscaler {{"}}"}} has been at its maximum pod count for 10 minutes'
+{{- end }}

@@ -1,0 +1,40 @@
+# Argo CD Application: "keep namespace `store` matching helm/gitops-store in Git".
+# Applied once by ansible/playbooks/03-argocd-app.yml; after that, every push to main
+# (including the image tags CI writes into values-eks.yaml) is deployed automatically.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gitops-store
+  namespace: argocd
+  # Deleting this Application also deletes everything it deployed.
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/srikanthm7710-glitch/gitops-infrastructure.git
+    targetRevision: main
+    path: helm/gitops-store
+    helm:
+      releaseName: store
+      valueFiles:
+        - values.yaml          # defaults
+        - values-eks.yaml      # this cluster's settings + image tags (updated by CI)
+        - values-sealed.yaml   # encrypted passwords (made by Ansible)
+      ignoreMissingValueFiles: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: store
+  syncPolicy:
+    automated:
+      prune: true       # remove things that were deleted from Git
+      selfHeal: true    # undo manual changes made with kubectl
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

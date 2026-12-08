@@ -1,0 +1,45 @@
+# Argo CD: watches the Git repo and keeps the cluster matching it.
+# Served under http://<load balancer>/argocd
+global:
+  # No host name: the chart would otherwise default to argocd.example.com, and the
+  # /argocd rule would then only match that host (requests fell through to the store).
+  domain: ""
+configs:
+  params:
+    server.insecure: true          # plain HTTP behind Traefik (no certificate in this demo)
+    server.rootpath: /argocd
+    server.basehref: /argocd
+  cm:
+    # Check Git every 60s instead of the default 3 minutes, so pushes show up quickly.
+    timeout.reconciliation: 60s
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /argocd
+    pathType: Prefix
+    hostname: ""
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 512Mi }
+
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+
+# Not needed for this demo.
+dex: { enabled: false }
+notifications: { enabled: false }
+applicationSet: { enabled: false }

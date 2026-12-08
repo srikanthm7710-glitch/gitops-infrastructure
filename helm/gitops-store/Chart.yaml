@@ -1,0 +1,13 @@
+apiVersion: v2
+name: gitops-store
+description: MERN store (React + Express) with MongoDB, Redis and Kafka, deployed by Argo CD
+type: application
+# Chart version: bump when the templates change.
+version: 0.1.0
+# App version: informational; the real image tags are in values.yaml and are set by CI.
+appVersion: "1.0.0"
+keywords:
+  - mern
+  - kafka
+  - redis
+  - mongodb

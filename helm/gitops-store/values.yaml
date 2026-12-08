@@ -1,0 +1,165 @@
+# Settings for the gitops-store chart. Everything the templates use is defined here.
+
+# Where the app images live. CI pushes them here.
+imageRegistry: ghcr.io/srikanthm7710-glitch
+# Only needed if the GitHub packages are private. Name of a docker-registry Secret.
+imagePullSecrets: []
+
+# ---------------------------------------------------------------- app: backend (Express API)
+backend:
+  image:
+    repository: gitops-store-backend
+    # CI replaces this with the Git commit of each build.
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 5000
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+# ---------------------------------------------------------------- app: frontend (React on nginx)
+frontend:
+  image:
+    repository: gitops-store-frontend
+    tag: "latest"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  port: 8080
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+# Keep at least 1 copy of each app running during node maintenance.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# ---------------------------------------------------------------- non-secret settings (ConfigMap)
+config:
+  cacheTtlSeconds: "60"
+  kafkaTopic: order-created
+  kafkaGroupId: order-processor
+  kafkaTopicPartitions: "3"
+  orderProcessingDelayMs: "1500"
+
+# ---------------------------------------------------------------- secrets
+# create: true  -> the chart makes the Secret from the values below (fine for testing).
+# create: false -> the chart uses an existing Secret called existingSecret
+#                  (made by Sealed Secrets in the real setup). It must contain the keys:
+#                  mongo-root-username, mongo-root-password, mongo-uri, redis-password
+secrets:
+  create: true
+  existingSecret: ""
+  mongoRootUsername: storeadmin
+  mongoRootPassword: change-me-mongo
+  redisPassword: change-me-redis
+
+# Encrypted passwords for the real setup (made by the Ansible secrets playbook with kubeseal).
+# When filled in, the chart creates a SealedSecret named secrets.existingSecret; the
+# Sealed Secrets controller in the cluster turns it back into a normal Secret.
+sealedSecret:
+  encryptedData: {}
+
+# ---------------------------------------------------------------- MongoDB (official image)
+mongodb:
+  enabled: true
+  image: mongo:7.0
+  database: store
+  storage:
+    size: 2Gi
+    storageClass: ""        # "" = cluster default (gp2/gp3 on EKS)
+  resources:
+    requests: { cpu: 250m, memory: 512Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+# ---------------------------------------------------------------- Redis (official image, cache only, no disk)
+redis:
+  enabled: true
+  image: redis:7.4-alpine
+  maxMemory: 100mb
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 160Mi }
+
+# ---------------------------------------------------------------- Kafka (official image, 1 broker, KRaft mode)
+kafka:
+  enabled: true
+  image: apache/kafka:3.8.0
+  # Any fixed 22-character id; it is written to disk the first time Kafka starts.
+  clusterId: Gs7Qy2V3TbKk1xHq9ZpLmA
+  heapOpts: "-Xms256m -Xmx512m"
+  storage:
+    size: 2Gi
+    storageClass: ""
+  resources:
+    requests: { cpu: 250m, memory: 768Mi }
+    limits: { cpu: "1", memory: 1Gi }
+
+# ---------------------------------------------------------------- metrics collectors (sidecars)
+# Small helper containers that turn Redis, MongoDB and Kafka stats into Prometheus metrics.
+exporters:
+  enabled: true
+  redis:
+    image: oliver006/redis_exporter:v1.99.0
+  mongodb:
+    image: percona/mongodb_exporter:0.55.0
+  kafka:
+    image: danielqsj/kafka-exporter:v1.12.0
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 96Mi }
+
+# ---------------------------------------------------------------- public access (needs an ingress controller)
+ingress:
+  enabled: true
+  className: traefik
+  host: ""                  # "" = answer on the load balancer's own address
+  annotations: {}
+  tls: []
+
+# ---------------------------------------------------------------- namespace limits
+resourceQuota:
+  enabled: true
+  hard:
+    requests.cpu: "3"
+    requests.memory: 4Gi
+    limits.cpu: "8"
+    limits.memory: 8Gi
+    pods: "25"
+    persistentvolumeclaims: "5"
+    requests.storage: 20Gi
+    services.loadbalancers: "0"   # traffic must come in through the shared Ingress
+
+# Defaults for any container in the namespace that does not set its own resources.
+limitRange:
+  enabled: true
+  defaultRequest: { cpu: 50m, memory: 64Mi }
+  default: { cpu: 250m, memory: 256Mi }
+
+# ---------------------------------------------------------------- Prometheus scraping
+# Only created when the Prometheus Operator (kube-prometheus-stack) is installed.
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  # Must match the kube-prometheus-stack release name so Prometheus picks it up.
+  labels:
+    release: monitoring
+
+# Grafana dashboard (a ConfigMap Grafana loads automatically) and Prometheus alert rules.
+grafanaDashboard:
+  enabled: true
+prometheusRules:
+  enabled: true

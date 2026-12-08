@@ -1,0 +1,39 @@
+# Autoscaling: add copies when average CPU or memory use passes the target, remove them when it drops.
+# Needs metrics-server in the cluster.
+{{- range $component := list "backend" "frontend" }}
+{{- $c := index $.Values $component }}
+{{- if $c.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "store.fullname" $ }}-{{ $component }}
+  labels:
+    {{- include "store.labels" $ | nindent 4 }}
+    {{- include "store.selectorLabels" (dict "ctx" $ "component" $component) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "store.fullname" $ }}-{{ $component }}
+  minReplicas: {{ $c.autoscaling.minReplicas }}
+  maxReplicas: {{ $c.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $c.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ $c.autoscaling.targetMemoryUtilizationPercentage }}
+  behavior:
+    scaleDown:
+      # Wait 2 minutes of low load before removing pods, so it does not flap.
+      stabilizationWindowSeconds: 120
+{{- end }}
+{{- end }}

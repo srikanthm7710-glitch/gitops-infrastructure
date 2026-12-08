@@ -1,0 +1,76 @@
+# kube-prometheus-stack: Prometheus (collects metrics), Alertmanager (alerts),
+# Grafana (dashboards), kube-state-metrics and node-exporter.
+fullnameOverride: monitoring
+
+prometheus:
+  prometheusSpec:
+    # Pick up ServiceMonitors and rules from every namespace (including the store app).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 2d
+    # Demo cluster: data lives on the pod (lost on restart), no extra disk to pay for.
+    resources:
+      requests: { cpu: 200m, memory: 768Mi }
+      limits: { cpu: "1", memory: 1536Mi }
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { cpu: 100m, memory: 128Mi }
+
+grafana:
+  adminUser: admin
+  adminPassword: "{{ grafana_admin_password }}"
+  # Served under http://<load balancer>/grafana
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana"
+      serve_from_sub_path: true
+    users:
+      default_theme: dark
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+    path: /grafana
+    pathType: Prefix
+    hosts: []
+  serviceMonitor:
+    path: /grafana/metrics          # with the sub-path, /metrics only redirects here
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL          # find the store dashboard in the "store" namespace
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+  resources:
+    requests: { cpu: 50m, memory: 192Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { cpu: 100m, memory: 192Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 64Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 192Mi }
+
+{% if target == 'eks' %}
+# EKS runs these control-plane parts for us and does not let Prometheus reach them;
+# scraping them would only produce "target down" alerts.
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeEtcd: { enabled: false }
+kubeProxy: { enabled: false }
+{% endif %}

@@ -1,0 +1,15 @@
+{{- if .Values.grafanaDashboard.enabled }}
+# Grafana's sidecar loads any ConfigMap labelled grafana_dashboard=1 as a dashboard.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "store.fullname" . }}-dashboard
+  labels:
+    {{- include "store.labels" . | nindent 4 }}
+    grafana_dashboard: "1"
+  annotations:
+    grafana_folder: GitOps Store
+data:
+  gitops-store.json: |-
+{{ .Files.Get "dashboards/gitops-store.json" | indent 4 }}
+{{- end }}

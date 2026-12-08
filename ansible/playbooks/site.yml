@@ -1,0 +1,9 @@
+# Full setup after `terraform apply`:  ./run.sh   (or ./run.sh site.yml)
+- name: Tools
+  ansible.builtin.import_playbook: 00-tools.yml
+- name: Cluster add-ons
+  ansible.builtin.import_playbook: 01-cluster-addons.yml
+- name: Secrets
+  ansible.builtin.import_playbook: 02-secrets.yml
+- name: Argo CD app
+  ansible.builtin.import_playbook: 03-argocd-app.yml
